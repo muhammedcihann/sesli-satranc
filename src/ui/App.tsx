@@ -222,7 +222,7 @@ export default function App() {
 
   return <main className="page-shell game-page">
     <header className="topbar"><a className="brand" href="#"><span className="brand-mark">♞</span><span>SESLİ<span className="brand-light"> SATRANÇ</span></span></a><span className="stage-pill"><i /> {gameMode === 'computer' ? 'BİLGİSAYARA KARŞI' : 'İKİ KİŞİLİK OYUN'}</span></header>
-    <div className="game-heading"><div><h1><span>At</span> <em>mat.</em></h1><p className="intro">Taşları sürükle ya da hamleni söyle.</p></div><button className="quiet-button" onClick={newGame}>＋ Yeni oyun</button></div>
+    <div className="game-heading"><div><h1>Şah mat, <em>sesinle.</em></h1><p className="intro">Taşları sürükle ya da hamleni söyle.</p></div><button className="quiet-button" onClick={newGame}>＋ Yeni oyun</button></div>
     <section className="game-layout">
       <div className="board-column"><div className="player-bar"><span className="player-piece black-piece">♚</span><span><strong>{gameMode === 'computer' ? 'Stockfish' : 'Siyah'}</strong><small>{gameMode === 'computer' ? 'Bilgisayar' : 'Oyuncu 2'}</small></span><span className="player-turn">{computerThinking ? (engineLoading ? 'HAZIRLANIYOR' : 'DÜŞÜNÜYOR') : gameMode === 'local' && gameRef.current.turn() === 'b' && !gameRef.current.isGameOver() ? 'SIRADA' : ''}</span></div><div className="board-frame"><Chessboard options={boardOptions}/></div><div className="player-bar bottom-player"><span className="player-piece white-piece">♔</span><span><strong>Beyaz</strong><small>Sen</small></span><span className="player-turn">{gameRef.current.turn() === 'w' && !gameRef.current.isGameOver() ? 'SIRADA' : ''}</span></div></div>
       <aside className="game-sidebar">
