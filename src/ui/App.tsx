@@ -7,6 +7,7 @@ import { difficulties, getDifficulty, type DifficultyId } from '../engine/diffic
 import { StockfishClient } from '../engine/stockfishClient';
 import { translateMoveText } from '../parser/moveText';
 import { chessGrammarJson } from '../speech/voskGrammar';
+import { playChessSound } from '../speech/chessSounds';
 
 export default function App() {
   const gameRef = useRef(new Chess());
@@ -21,6 +22,7 @@ export default function App() {
   const [difficulty, setDifficulty] = useState<DifficultyId>('beginner');
   const [computerThinking, setComputerThinking] = useState(false);
   const [engineLoading, setEngineLoading] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
   const [supported] = useState(() => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia);
   const voskModel = useRef<VoskClient | null>(null);
   const voskRecognizer = useRef<KaldiRecognizer | null>(null);
@@ -49,7 +51,7 @@ export default function App() {
       const best = await engine.bestMove(gameRef.current.fen(), getDifficulty(difficultyRef.current));
       if (token !== turnTokenRef.current || gameModeRef.current !== 'computer' || gameRef.current.turn() !== 'b') return;
       const result = gameRef.current.move({ from: best.slice(0, 2), to: best.slice(2, 4), promotion: best[4] });
-      if (result) refresh();
+      if (result) { if (soundEnabled) playChessSound(result.isCapture()); refresh(); }
     } catch {
       if (token === turnTokenRef.current) setError('Bilgisayar hamlesi üretilemedi. Yeni oyun başlatıp tekrar deneyin.');
     } finally {
@@ -63,7 +65,8 @@ export default function App() {
   const play = (move: Pick<Move, 'from' | 'to'> & { promotion?: string }) => {
     if (computerThinkingRef.current || (gameModeRef.current === 'computer' && gameRef.current.turn() !== 'w')) return false;
     try {
-      gameRef.current.move({ from: move.from, to: move.to, promotion: move.promotion ?? 'q' });
+      const result = gameRef.current.move({ from: move.from, to: move.to, promotion: move.promotion ?? 'q' });
+      if (soundEnabled) playChessSound(result.isCapture());
       turnTokenRef.current += 1;
       refresh();
       setError('');
@@ -221,20 +224,19 @@ export default function App() {
             : `${gameRef.current.turn() === 'w' ? 'Beyaz' : gameMode === 'computer' ? 'Bilgisayar' : 'Siyah'} oynuyor`;
 
   return <main className="page-shell game-page">
-    <header className="topbar"><a className="brand" href="#"><span className="brand-mark">♞</span><span>SESLİ<span className="brand-light"> SATRANÇ</span></span></a><span className="stage-pill"><i /> {gameMode === 'computer' ? 'BİLGİSAYARA KARŞI' : 'İKİ KİŞİLİK OYUN'}</span></header>
-    <div className="game-heading"><div><div className="eyebrow"><span>02</span><span className="eyebrow-line"/> TAHTA BAŞINDA</div><h1>Oyun <em>başlasın.</em></h1><p className="intro">Taşları sürükleyerek ya da Türkçe hamleni söyleyerek oyna.</p></div><button className="quiet-button" onClick={newGame}>＋ Yeni oyun</button></div>
+    <header className="topbar"><a className="brand" href="#"><span className="brand-mark">♞</span><span>SESLİ<span className="brand-light"> SATRANÇ</span></span></a><div className="top-actions"><button className="sound-toggle" onClick={() => setSoundEnabled((value) => !value)} aria-label={soundEnabled ? 'Sesleri kapat' : 'Sesleri aç'}>{soundEnabled ? '♫ SES AÇIK' : '♫ SES KAPALI'}</button><span className="stage-pill"><i /> {gameMode === 'computer' ? 'BİLGİSAYARA KARŞI' : 'İKİ KİŞİLİK OYUN'}</span></div></header>
+    <div className="game-heading"><div><h1>Şah mat, <em>sesinle.</em></h1><p className="intro">Taşları sürükle ya da hamleni söyle.</p></div><button className="quiet-button" onClick={newGame}>＋ Yeni oyun</button></div>
     <section className="game-layout">
       <div className="board-column"><div className="player-bar"><span className="player-piece black-piece">♚</span><span><strong>{gameMode === 'computer' ? 'Stockfish' : 'Siyah'}</strong><small>{gameMode === 'computer' ? 'Bilgisayar' : 'Oyuncu 2'}</small></span><span className="player-turn">{computerThinking ? (engineLoading ? 'HAZIRLANIYOR' : 'DÜŞÜNÜYOR') : gameMode === 'local' && gameRef.current.turn() === 'b' && !gameRef.current.isGameOver() ? 'SIRADA' : ''}</span></div><div className="board-frame"><Chessboard options={boardOptions}/></div><div className="player-bar bottom-player"><span className="player-piece white-piece">♔</span><span><strong>Beyaz</strong><small>Sen</small></span><span className="player-turn">{gameRef.current.turn() === 'w' && !gameRef.current.isGameOver() ? 'SIRADA' : ''}</span></div></div>
       <aside className="game-sidebar">
-        <div className="opponent-card"><label><span className="label">RAKİP</span><select value={gameMode} onChange={(event) => changeMode(event.target.value as 'computer' | 'local')}><option value="computer">Bilgisayar</option><option value="local">İki kişi</option></select></label>{gameMode === 'computer' && <label><span className="label">ZORLUK SEVİYESİ</span><select value={difficulty} disabled={computerThinking} onChange={(event) => changeDifficulty(event.target.value as DifficultyId)}>{difficulties.map((level) => <option key={level.id} value={level.id}>{level.label}</option>)}</select></label>}</div>
-        <div className="turn-card"><div className="label">OYUN DURUMU</div><div className="turn-status"><span className="turn-indicator"/>{status}</div><div className="turn-sub">{moves.length ? `${Math.ceil(moves.length / 2)}. HAMLE` : 'YENİ OYUN'}</div></div>
-        <div className="voice-card"><div className="card-top"><div><div className="label">SESLE OYNA</div><div className="card-title">Hamleni söyle</div></div><div className={`status ${listening ? 'active' : ''}`}><span className="status-dot"/>{listening ? 'DİNLİYOR' : preparingSpeech ? 'HAZIRLANIYOR' : 'BEKLEMEDE'}</div></div><button className={`listen-button ${listening ? 'is-listening' : ''}`} onClick={toggleListening} disabled={!supported || preparingSpeech}><span>{listening ? 'Dinlemeyi durdur' : preparingSpeech ? 'Model yükleniyor…' : 'Mikrofonu aç'}</span><span className="button-arrow">{listening ? '■' : preparingSpeech ? '…' : '↗'}</span></button><div className="voice-stage"><i className={listening ? 'voice-stage-live' : ''}/>{speechStage} · YEREL VOSK</div><div className="voice-heard"><span>DUYDUĞUM</span><strong>{heard || 'Bir hamle söyleyin…'}</strong></div><div className="voice-translation"><span>HAMLE ADAYI</span><strong>{heard ? translateMoveText(heard) : '— —'}</strong></div></div>
+        <div className="opponent-card"><label><span className="label">RAKİP</span><select value={gameMode} onChange={(event) => changeMode(event.target.value as 'computer' | 'local')}><option value="computer">Bilgisayar</option><option value="local">İki kişi</option></select></label>{gameMode === 'computer' && <label><span className="label">SEVİYE</span><select value={difficulty} disabled={computerThinking} onChange={(event) => changeDifficulty(event.target.value as DifficultyId)}>{difficulties.map((level) => <option key={level.id} value={level.id}>{level.label}</option>)}</select></label>}</div>
+        <div className="turn-card"><div className="label">HAMLE SIRASI</div><div className="turn-status"><span className="turn-indicator"/>{status}</div></div>
+        <div className="voice-card"><div className="card-top"><div><div className="label">SESLE OYNA</div><div className="card-title">Hamleni söyle</div></div><div className={`status ${listening ? 'active' : 'inactive'}`}><span className="status-dot"/>{listening ? 'AÇIK' : 'KAPALI'}</div></div><button aria-label={speechStage} className={`listen-button ${listening ? 'is-listening' : ''}`} onClick={toggleListening} disabled={!supported || preparingSpeech}><span>{listening ? 'Mikrofonu kapat' : preparingSpeech ? 'Model yükleniyor…' : 'Mikrofonu aç'}</span><span className="button-arrow">{listening ? '■' : preparingSpeech ? '…' : '↗'}</span></button><div className="voice-heard"><strong>{heard || 'Bir hamle söyleyin…'}</strong></div><div className="voice-translation"><span>HAMLE ADAYI</span><strong>{heard ? translateMoveText(heard) : '— —'}</strong></div></div>
         {!supported && <div className="notice warning"><span>!</span><div>Bu tarayıcı ses tanımayı desteklemiyor. Taşları fareyle oynatabilirsiniz.</div></div>}
         {error && <div className="notice error"><span>!</span><div>{error}</div></div>}
         <div className="history-card"><div className="history-header"><div><div className="label">HAMLELER</div><div className="card-title">Oyun akışı</div></div><button className="undo-button" onClick={undo} disabled={!moves.length} aria-label="Son hamleyi geri al" title="Geri al">↶</button></div><div className="move-list">{moves.length ? Array.from({ length: Math.ceil(moves.length / 2) }, (_, index) => <div className="move-row" key={index}><span className="move-number">{index + 1}.</span><span>{moves[index * 2]?.san ?? ''}</span><span>{moves[index * 2 + 1]?.san ?? ''}</span></div>) : <div className="empty-history">İlk hamleni yaparak oyunu başlat.</div>}</div></div>
-        <div className="voice-hint"><span>İPUCU</span> “e iki e dört”, “at f üç” veya “kısa rok” diyebilirsin.</div>
       </aside>
     </section>
-    <footer><span>SESLİ SATRANÇ <span className="muted">/ İKİ KİŞİLİK OYUN</span></span><span className="footer-right"><span className="footer-dot"/> TÜRKÇE · TR-TR</span></footer>
+    <div className="duel-strip" aria-label="Beyaz ve siyah taşlar karşı karşıya"><div className="duel-side duel-white"><span>♖</span><span>♘</span><span>♙</span></div><span className="duel-clash" aria-hidden="true">×</span><div className="duel-side duel-black"><span>♟</span><span>♞</span><span>♜</span></div></div>
   </main>;
 }

@@ -15,10 +15,12 @@ export function resolveVoiceMove(alternatives: string[], legalMoves: Move[]): Vo
     const normalized = translateMoveText(alternative);
     const lower = alternative.toLocaleLowerCase('tr-TR');
     let matches: Move[] = [];
-    if (/kısa rok|kisa rok/.test(lower)) {
+    if (/kısa (rok|roket)|kisa (rok|roket)/.test(lower)) {
       matches = legalMoves.filter((move) => move.san === 'O-O');
-    } else if (/uzun rok/.test(lower)) {
+    } else if (/uzun (rok|roket)/.test(lower)) {
       matches = legalMoves.filter((move) => move.san === 'O-O-O');
+    } else if (/^(rok|roket)$/.test(lower.trim())) {
+      matches = legalMoves.filter((move) => move.san === 'O-O' || move.san === 'O-O-O');
     } else {
       const coordinate = normalized.match(/([a-h][1-8])\s*→\s*([a-h][1-8])/);
       const target = normalized.match(/\b([a-h][1-8])\b/)?.[1];
