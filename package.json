@@ -1,0 +1,31 @@
+{
+  "name": "sesli-satranc",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "predev": "node scripts/copy-stockfish.mjs && node scripts/copy-vosk.mjs",
+    "dev": "vite",
+    "prebuild": "node scripts/copy-stockfish.mjs && node scripts/copy-vosk.mjs",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest"
+  },
+  "dependencies": {
+    "@lichess-org/vosk-browser": "^0.0.3",
+    "chess.js": "^1.4.0",
+    "react": "^19.1.1",
+    "react-chessboard": "^5.12.4",
+    "react-dom": "^19.1.1",
+    "stockfish": "19.0.2"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.10",
+    "@types/react-dom": "^19.1.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.9.2",
+    "vite": "^6.4.1",
+    "vitest": "^3.2.4"
+  }
+}
