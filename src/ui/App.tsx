@@ -235,6 +235,6 @@ export default function App() {
         <div className="voice-hint"><span>İPUCU</span> “e iki e dört”, “at f üç” veya “kısa rok” diyebilirsin.</div>
       </aside>
     </section>
-    <footer><span>SESLİ SATRANÇ <span className="muted">/ İKİ KİŞİLİK OYUN</span></span><span className="footer-right"><span className="footer-dot"/> TÜRKÇE · TR-TR</span></footer>
+    <div className="duel-strip" aria-label="Beyaz ve siyah taşlar karşı karşıya"><div className="duel-side duel-white"><span>♖</span><span>♘</span><span>♙</span></div><span className="duel-clash" aria-hidden="true">×</span><div className="duel-side duel-black"><span>♟</span><span>♞</span><span>♜</span></div></div>
   </main>;
 }
