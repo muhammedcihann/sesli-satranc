@@ -7,6 +7,7 @@ import { difficulties, getDifficulty, type DifficultyId } from '../engine/diffic
 import { StockfishClient } from '../engine/stockfishClient';
 import { translateMoveText } from '../parser/moveText';
 import { chessGrammarJson } from '../speech/voskGrammar';
+import { playChessSound } from '../speech/chessSounds';
 
 export default function App() {
   const gameRef = useRef(new Chess());
@@ -21,6 +22,7 @@ export default function App() {
   const [difficulty, setDifficulty] = useState<DifficultyId>('beginner');
   const [computerThinking, setComputerThinking] = useState(false);
   const [engineLoading, setEngineLoading] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
   const [supported] = useState(() => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia);
   const voskModel = useRef<VoskClient | null>(null);
   const voskRecognizer = useRef<KaldiRecognizer | null>(null);
@@ -49,7 +51,7 @@ export default function App() {
       const best = await engine.bestMove(gameRef.current.fen(), getDifficulty(difficultyRef.current));
       if (token !== turnTokenRef.current || gameModeRef.current !== 'computer' || gameRef.current.turn() !== 'b') return;
       const result = gameRef.current.move({ from: best.slice(0, 2), to: best.slice(2, 4), promotion: best[4] });
-      if (result) refresh();
+      if (result) { if (soundEnabled) playChessSound(result.isCapture()); refresh(); }
     } catch {
       if (token === turnTokenRef.current) setError('Bilgisayar hamlesi üretilemedi. Yeni oyun başlatıp tekrar deneyin.');
     } finally {
@@ -63,7 +65,8 @@ export default function App() {
   const play = (move: Pick<Move, 'from' | 'to'> & { promotion?: string }) => {
     if (computerThinkingRef.current || (gameModeRef.current === 'computer' && gameRef.current.turn() !== 'w')) return false;
     try {
-      gameRef.current.move({ from: move.from, to: move.to, promotion: move.promotion ?? 'q' });
+      const result = gameRef.current.move({ from: move.from, to: move.to, promotion: move.promotion ?? 'q' });
+      if (soundEnabled) playChessSound(result.isCapture());
       turnTokenRef.current += 1;
       refresh();
       setError('');
@@ -221,7 +224,7 @@ export default function App() {
             : `${gameRef.current.turn() === 'w' ? 'Beyaz' : gameMode === 'computer' ? 'Bilgisayar' : 'Siyah'} oynuyor`;
 
   return <main className="page-shell game-page">
-    <header className="topbar"><a className="brand" href="#"><span className="brand-mark">♞</span><span>SESLİ<span className="brand-light"> SATRANÇ</span></span></a><span className="stage-pill"><i /> {gameMode === 'computer' ? 'BİLGİSAYARA KARŞI' : 'İKİ KİŞİLİK OYUN'}</span></header>
+    <header className="topbar"><a className="brand" href="#"><span className="brand-mark">♞</span><span>SESLİ<span className="brand-light"> SATRANÇ</span></span></a><div className="top-actions"><button className="sound-toggle" onClick={() => setSoundEnabled((value) => !value)} aria-label={soundEnabled ? 'Sesleri kapat' : 'Sesleri aç'}>{soundEnabled ? '♫ SES AÇIK' : '♫ SES KAPALI'}</button><span className="stage-pill"><i /> {gameMode === 'computer' ? 'BİLGİSAYARA KARŞI' : 'İKİ KİŞİLİK OYUN'}</span></div></header>
     <div className="game-heading"><div><h1>Şah mat, <em>sesinle.</em></h1><p className="intro">Taşları sürükle ya da hamleni söyle.</p></div><button className="quiet-button" onClick={newGame}>＋ Yeni oyun</button></div>
     <section className="game-layout">
       <div className="board-column"><div className="player-bar"><span className="player-piece black-piece">♚</span><span><strong>{gameMode === 'computer' ? 'Stockfish' : 'Siyah'}</strong><small>{gameMode === 'computer' ? 'Bilgisayar' : 'Oyuncu 2'}</small></span><span className="player-turn">{computerThinking ? (engineLoading ? 'HAZIRLANIYOR' : 'DÜŞÜNÜYOR') : gameMode === 'local' && gameRef.current.turn() === 'b' && !gameRef.current.isGameOver() ? 'SIRADA' : ''}</span></div><div className="board-frame"><Chessboard options={boardOptions}/></div><div className="player-bar bottom-player"><span className="player-piece white-piece">♔</span><span><strong>Beyaz</strong><small>Sen</small></span><span className="player-turn">{gameRef.current.turn() === 'w' && !gameRef.current.isGameOver() ? 'SIRADA' : ''}</span></div></div>
