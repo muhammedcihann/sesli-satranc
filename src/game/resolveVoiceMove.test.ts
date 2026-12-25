@@ -18,4 +18,10 @@ describe('resolveVoiceMove', () => {
     expect(resolveVoiceMove(['veziri piyonu alır'], chess.moves({ verbose: true })))
       .toMatchObject({ kind: 'matched', move: { from: 'a1', to: 'a7', piece: 'q', captured: 'p' } });
   });
+  it('resolves spoken castling through the model-supported “roket” token', () => {
+    const chess = new Chess('r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1');
+    const legal = chess.moves({ verbose: true });
+    expect(resolveVoiceMove(['kısa roket'], legal)).toMatchObject({ kind: 'matched', move: { san: 'O-O' } });
+    expect(resolveVoiceMove(['roket'], legal).kind).toBe('ambiguous');
+  });
 });

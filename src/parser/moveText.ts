@@ -11,7 +11,7 @@ export function translateMoveText(input: string): string {
   if (!normalized) return '';
   const words = normalized.split(/\s+/).flatMap((word) => word.match(/^[a-h][1-8]$/) ? [word[0], word[1]] : [word]);
   const converted = words.map((word) => letters[word] ?? numbers[word] ?? word);
-  const castle = converted.join(' ');
+  const castle = converted.join(' ').replace(/roket/g, 'rok');
   if (/^(kısa|kisa) rok$/.test(castle)) return 'Kısa rok (O-O)';
   if (/^(uzun) rok$/.test(castle)) return 'Uzun rok (O-O-O)';
   const squareRe = /^[a-h][1-8]$/;
