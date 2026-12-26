@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { Chess, type Move, type Square } from 'chess.js';
 import { Chessboard, type ChessboardOptions } from 'react-chessboard';
 import { createVoskClient, type KaldiRecognizer, type VoskClient } from '@lichess-org/vosk-browser';
-import { resolveVoiceMove } from '../game/resolveVoiceMove';
+import { getSpokenPiece, resolveVoiceMove } from '../game/resolveVoiceMove';
 import { difficulties, getDifficulty, type DifficultyId } from '../engine/difficulty';
 import { StockfishClient } from '../engine/stockfishClient';
 import { translateMoveText } from '../parser/moveText';
 import { chessGrammarJson } from '../speech/voskGrammar';
 import { playChessSound } from '../speech/chessSounds';
+import { getAnalysisHealth, requestGameAnalysis } from '../analysis/api';
+import type { AnalysisStep, GameEvaluation } from '../analysis/types';
+import './analysis.css';
 
 export default function App() {
   const gameRef = useRef(new Chess());
@@ -23,6 +26,14 @@ export default function App() {
   const [computerThinking, setComputerThinking] = useState(false);
   const [engineLoading, setEngineLoading] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [hintMoves, setHintMoves] = useState<Move[]>([]);
+  const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
+  const [analysisSteps, setAnalysisSteps] = useState<AnalysisStep[] | null>(null);
+  const [analysisIndex, setAnalysisIndex] = useState(0);
+  const [analysisVisible, setAnalysisVisible] = useState(false);
+  const [analysisLoading, setAnalysisLoading] = useState(false);
+  const [analysisProgress, setAnalysisProgress] = useState('');
+  const analysisAbort = useRef<AbortController | null>(null);
   const [supported] = useState(() => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia);
   const voskModel = useRef<VoskClient | null>(null);
   const voskRecognizer = useRef<KaldiRecognizer | null>(null);
@@ -67,6 +78,8 @@ export default function App() {
     try {
       const result = gameRef.current.move({ from: move.from, to: move.to, promotion: move.promotion ?? 'q' });
       if (soundEnabled) playChessSound(result.isCapture());
+      setHintMoves([]);
+      setSelectedSquare(null);
       turnTokenRef.current += 1;
       refresh();
       setError('');
@@ -81,6 +94,16 @@ export default function App() {
       setError('Sıra bilgisayarda. Bilgisayar hamlesini bitirince devam edebilirsin.');
       return;
     }
+    const spokenPieces = [...new Set(alternatives.map(getSpokenPiece).filter((piece): piece is NonNullable<typeof piece> => piece !== null))];
+    if (spokenPieces.length) {
+      const legalPieceMoves = gameRef.current.moves({ verbose: true }).filter((move) => spokenPieces.includes(move.piece));
+      if (legalPieceMoves.length) {
+        setSelectedSquare(null);
+        setHintMoves(legalPieceMoves);
+        setError('');
+      } else setError('Bu taştan yapılabilecek yasal hamle yok.');
+      return;
+    }
     const resolved = resolveVoiceMove(alternatives, gameRef.current.moves({ verbose: true }));
     if (resolved.kind === 'matched') {
       play(resolved.move);
@@ -91,6 +114,59 @@ export default function App() {
       return;
     }
     setError('Bu sözle eşleşen yasal hamle bulunamadı. Hamleyi tekrar söyleyin veya taşla oynayın.');
+  };
+
+  const analyzeGame = async () => {
+    if (!gameRef.current.isGameOver() || !moves.length || analysisLoading) return;
+    setError('');
+    setAnalysisLoading(true);
+    setAnalysisProgress('Bağlantı kontrol ediliyor');
+    const controller = new AbortController();
+    analysisAbort.current = controller;
+    try {
+      const health = await getAnalysisHealth(controller.signal);
+      if (!health.configured) throw new Error('Gemini anahtarı backend ortamında ayarlı değil. README’deki API kurulumu adımlarını tamamlayın.');
+      const history = gameRef.current.history({ verbose: true });
+      const engine = engineRef.current ?? (engineRef.current = new StockfishClient());
+      const board = new Chess();
+      const positions: Array<{ fen: string; scoreWhiteCp: number; bestMoveUci: string; pvSan: string[] }> = [];
+      for (let index = 0; index < history.length; index += 1) {
+        if (controller.signal.aborted) throw new Error('Analiz iptal edildi.');
+        const fen = board.fen();
+        setAnalysisProgress(`Tahta ${index + 1}/${history.length} motorla inceleniyor`);
+        const result = await engine.analyzePosition(fen, 10, controller.signal);
+        const scoreWhiteCp = fen.split(' ')[1] === 'w' ? result.scoreCp : -result.scoreCp;
+        const pvBoard = new Chess(fen);
+        const pvSan = result.principalVariationUci.slice(0, 5).flatMap((uci) => {
+          try {
+            const move = pvBoard.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), ...(uci[4] ? { promotion: uci[4] } : {}) });
+            return move ? [move.san] : [];
+          } catch { return []; }
+        });
+        positions.push({ fen, scoreWhiteCp, bestMoveUci: result.bestMoveUci, pvSan });
+        board.move(history[index]);
+      }
+      const finalScoreWhiteCp = board.isCheckmate() ? (board.turn() === 'w' ? -10_000 : 10_000) : 0;
+      const evaluations: GameEvaluation[] = history.map((_, index) => ({
+        ply: index + 1,
+        bestMoveUci: positions[index].bestMoveUci,
+        scoreBeforeCp: positions[index].scoreWhiteCp,
+        scoreAfterCp: positions[index + 1]?.scoreWhiteCp ?? finalScoreWhiteCp,
+        principalVariationSan: positions[index].pvSan,
+      }));
+      setAnalysisProgress('Hamle açıklamaları hazırlanıyor');
+      const response = await requestGameAnalysis(gameRef.current.pgn(), evaluations, controller.signal);
+      setAnalysisSteps(response.steps);
+      setAnalysisIndex(0);
+      setAnalysisVisible(true);
+      setError('');
+    } catch (caught) {
+      if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : 'Maç analizi tamamlanamadı.');
+    } finally {
+      if (analysisAbort.current === controller) analysisAbort.current = null;
+      setAnalysisLoading(false);
+      setAnalysisProgress('');
+    }
   };
 
   useEffect(() => {
@@ -154,6 +230,10 @@ export default function App() {
     }
   };
   const newGame = () => {
+    analysisAbort.current?.abort();
+    setAnalysisSteps(null);
+    setAnalysisVisible(false);
+    setAnalysisIndex(0);
     turnTokenRef.current += 1;
     engineRef.current?.stop();
     computerThinkingRef.current = false;
@@ -162,6 +242,8 @@ export default function App() {
     gameRef.current = new Chess();
     setFen(gameRef.current.fen());
     setMoves([]);
+    setHintMoves([]);
+    setSelectedSquare(null);
     setHeard('');
     setError('');
   };
@@ -175,6 +257,11 @@ export default function App() {
     const count = gameModeRef.current === 'computer' && moves[moves.length - 1].color === 'b' ? 2 : 1;
     for (let i = 0; i < count && gameRef.current.history().length; i += 1) gameRef.current.undo();
     refresh();
+    analysisAbort.current?.abort();
+    setAnalysisSteps(null);
+    setAnalysisVisible(false);
+    setHintMoves([]);
+    setSelectedSquare(null);
     setError('');
   };
 
@@ -192,13 +279,43 @@ export default function App() {
   useEffect(() => () => engineRef.current?.terminate(), []);
 
   const lastMove = moves[moves.length - 1];
-  const squareStyles: ChessboardOptions['squareStyles'] = lastMove ? {
+  const activeAnalysisStep = analysisVisible ? analysisSteps?.[analysisIndex] : undefined;
+  const squareStyles: NonNullable<ChessboardOptions['squareStyles']> = activeAnalysisStep ? {
+    [activeAnalysisStep.playedFrom]: { background: 'rgba(227, 154, 98, .2)' },
+    [activeAnalysisStep.playedTo]: { background: 'rgba(227, 154, 98, .34)' },
+  } : lastMove ? {
     [lastMove.from]: { background: 'rgba(208, 240, 113, .22)' },
     [lastMove.to]: { background: 'rgba(208, 240, 113, .36)' },
   } : {};
+  for (const move of hintMoves) {
+    squareStyles[move.from] = { ...squareStyles[move.from], boxShadow: 'inset 0 0 0 3px rgba(208, 240, 113, .48)' };
+    squareStyles[move.to] = {
+      ...squareStyles[move.to],
+      backgroundImage: gameRef.current.get(move.to) ? 'radial-gradient(circle, transparent 56%, rgba(208, 240, 113, .8) 58%, rgba(208, 240, 113, .8) 66%, transparent 68%)' : 'radial-gradient(circle, rgba(208, 240, 113, .78) 0 18%, transparent 20%)',
+    };
+  }
+  if (selectedSquare) squareStyles[selectedSquare] = { ...squareStyles[selectedSquare], boxShadow: 'inset 0 0 0 3px rgba(208, 240, 113, .9)' };
+  const selectOrMoveSquare = ({ square }: { square: string }) => {
+    if (analysisVisible) return;
+    const clickedSquare = square as Square;
+    const pieceAtSquare = gameRef.current.get(clickedSquare);
+    const isOwnPiece = pieceAtSquare?.color === gameRef.current.turn() && !(gameModeRef.current === 'computer' && pieceAtSquare.color === 'b');
+    if (selectedSquare) {
+      const move = hintMoves.find((candidate) => candidate.from === selectedSquare && candidate.to === clickedSquare);
+      if (move) { play(move); return; }
+    }
+    if (isOwnPiece) {
+      const fromMoves = gameRef.current.moves({ square: clickedSquare, verbose: true });
+      setSelectedSquare(clickedSquare);
+      setHintMoves(fromMoves);
+    } else {
+      setSelectedSquare(null);
+      setHintMoves([]);
+    }
+  };
   const boardOptions: ChessboardOptions = {
     id: 'sesli-satranc-main',
-    position: fen,
+    position: activeAnalysisStep?.fenAfter ?? fen,
     boardOrientation: 'white',
     showAnimations: true,
     animationDurationInMs: 180,
@@ -207,12 +324,17 @@ export default function App() {
     lightSquareStyle: { backgroundColor: '#d6d0bd' },
     darkSquareStyle: { backgroundColor: '#6c7965' },
     squareStyles,
-    allowDragging: !computerThinking,
+    arrows: activeAnalysisStep ? [
+      { startSquare: activeAnalysisStep.playedFrom, endSquare: activeAnalysisStep.playedTo, color: '#e39a62' },
+      ...(activeAnalysisStep.bestMoveSan !== activeAnalysisStep.playedSan ? [{ startSquare: activeAnalysisStep.bestFrom, endSquare: activeAnalysisStep.bestTo, color: '#d0f071' }] : []),
+    ] : [],
+    allowDragging: !computerThinking && !analysisVisible,
     canDragPiece: ({ piece }) => {
       const color = piece.pieceType.startsWith('w') ? 'w' : 'b';
-      return !computerThinkingRef.current && color === gameRef.current.turn() && !(gameModeRef.current === 'computer' && color === 'b');
+      return !analysisVisible && !computerThinkingRef.current && color === gameRef.current.turn() && !(gameModeRef.current === 'computer' && color === 'b');
     },
     onPieceDrop: ({ sourceSquare, targetSquare }) => targetSquare ? play({ from: sourceSquare as Square, to: targetSquare as Square }) : false,
+    onSquareClick: selectOrMoveSquare,
   };
 
   const status = gameRef.current.isCheckmate()
@@ -231,6 +353,19 @@ export default function App() {
       <aside className="game-sidebar">
         <div className="opponent-card"><label><span className="label">RAKİP</span><select value={gameMode} onChange={(event) => changeMode(event.target.value as 'computer' | 'local')}><option value="computer">Bilgisayar</option><option value="local">İki kişi</option></select></label>{gameMode === 'computer' && <label><span className="label">SEVİYE</span><select value={difficulty} disabled={computerThinking} onChange={(event) => changeDifficulty(event.target.value as DifficultyId)}>{difficulties.map((level) => <option key={level.id} value={level.id}>{level.label}</option>)}</select></label>}</div>
         <div className="turn-card"><div className="label">HAMLE SIRASI</div><div className="turn-status"><span className="turn-indicator"/>{status}</div></div>
+        {gameRef.current.isGameOver() && <div className="analysis-card">
+          <div className="analysis-heading"><div><div className="label">MAÇ SONU</div><div className="card-title">Hamle analizi</div></div></div>
+          {!analysisVisible && !analysisLoading && <button className="analysis-open" onClick={analysisSteps ? () => setAnalysisVisible(true) : analyzeGame}>{analysisSteps ? 'Analize dön' : 'Maçı analiz et'}<span>↗</span></button>}
+          {analysisLoading && <div className="analysis-loading"><span className="analysis-spinner"/><span>{analysisProgress}</span><button onClick={() => analysisAbort.current?.abort()}>İptal</button></div>}
+          {analysisVisible && activeAnalysisStep && <div className="analysis-review">
+            <div className={`analysis-grade grade-${activeAnalysisStep.classification}`}>{activeAnalysisStep.classification === 'blunder' ? 'BÜYÜK HATA' : activeAnalysisStep.classification === 'mistake' ? 'HATA' : activeAnalysisStep.classification === 'inaccuracy' ? 'DİKKATSİZLİK' : activeAnalysisStep.classification === 'best' ? 'EN İYİ HAMLE' : 'İYİ HAMLE'}<span>{activeAnalysisStep.fullMove}{activeAnalysisStep.color === 'w' ? '.' : '...'} {activeAnalysisStep.playedSan}</span></div>
+            <h3>{activeAnalysisStep.title}</h3><p>{activeAnalysisStep.explanation}</p>
+            {activeAnalysisStep.bestMoveSan !== activeAnalysisStep.playedSan && <div className="analysis-alternative"><span>Motorun önerisi</span><strong>{activeAnalysisStep.bestMoveSan}</strong></div>}
+            <div className="analysis-arrows"><span><i className="played-arrow"/> Oynanan</span><span><i className="best-arrow"/> Öneri</span></div>
+            <div className="analysis-controls"><button onClick={() => setAnalysisIndex((index) => Math.max(0, index - 1))} disabled={analysisIndex === 0}>← Önceki</button><span>{analysisIndex + 1} / {analysisSteps?.length}</span><button onClick={() => setAnalysisIndex((index) => Math.min((analysisSteps?.length ?? 1) - 1, index + 1))} disabled={analysisIndex >= (analysisSteps?.length ?? 1) - 1}>Sonraki →</button></div>
+            <button className="analysis-close" onClick={() => setAnalysisVisible(false)}>Analizi kapat</button>
+          </div>}
+        </div>}
         <div className="voice-card"><div className="card-top"><div><div className="label">SESLE OYNA</div><div className="card-title">Hamleni söyle</div></div><div className={`status ${listening ? 'active' : 'inactive'}`}><span className="status-dot"/>{listening ? 'AÇIK' : 'KAPALI'}</div></div><button aria-label={speechStage} className={`listen-button ${listening ? 'is-listening' : ''}`} onClick={toggleListening} disabled={!supported || preparingSpeech}><span>{listening ? 'Mikrofonu kapat' : preparingSpeech ? 'Model yükleniyor…' : 'Mikrofonu aç'}</span><span className="button-arrow">{listening ? '■' : preparingSpeech ? '…' : '↗'}</span></button><div className="voice-heard"><strong>{heard || 'Bir hamle söyleyin…'}</strong></div><div className="voice-translation"><span>HAMLE ADAYI</span><strong>{heard ? translateMoveText(heard) : '— —'}</strong></div></div>
         {!supported && <div className="notice warning"><span>!</span><div>Bu tarayıcı ses tanımayı desteklemiyor. Taşları fareyle oynatabilirsiniz.</div></div>}
         {error && <div className="notice error"><span>!</span><div>{error}</div></div>}

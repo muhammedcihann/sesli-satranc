@@ -6,6 +6,12 @@ const voicePieces: Array<[RegExp, Move['piece']]> = [
   [/\bfil(i)?\b/, 'b'], [/\bat(ı)?\b/, 'n'], [/\bpiyon(u)?\b/, 'p'],
 ];
 
+/** Returns a piece only when the utterance is a standalone piece name. */
+export function getSpokenPiece(utterance: string): Move['piece'] | null {
+  const normalized = utterance.toLocaleLowerCase('tr-TR').trim().replace(/[.!?,]+$/g, '');
+  return voicePieces.find(([pattern]) => pattern.test(normalized) && pattern.exec(normalized)?.[0] === normalized)?.[1] ?? null;
+}
+
 export type VoiceMoveMatch = { kind: 'none' } | { kind: 'matched'; move: Move } | { kind: 'ambiguous'; moves: Move[] };
 
 /** Match every recognition alternative against the current position's legal moves. */
